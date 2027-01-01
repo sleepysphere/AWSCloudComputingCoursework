@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>S3 Serverless WebApp</title>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 30px;
+    }
+
+    #languageButton {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+
+    table {
+      border-collapse: collapse;
+      margin-top: 20px;
+      width: 100%;
+    }
+
+    th, td {
+      border: 1px solid #ccc;
+      padding: 10px;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+
+    th {
+      background: #eee;
+    }
+
+    td button {
+      margin: 2px;
+      cursor: pointer;
+    }
+
+    form {
+      margin: 15px 0;
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- LANGUAGE BUTTON -->
+  <button type="button" id="languageButton">
+    Tiếng Việt
+  </button>
+
+
+  <!-- LOGIN SECTION -->
+  <div id="loginSection">
+
+    <h1 data-i18n="loginTitle">Log in</h1>
+
+    <form id="loginForm">
+
+      <input
+        type="password"
+        id="tokenInput"
+        data-i18n-placeholder="tokenPlaceholder"
+        placeholder="Token"
+        required
+      >
+
+      <button type="submit" data-i18n="loginButton">
+        Log in
+      </button>
+
+    </form>
+
+  </div>
+
+
+  <!-- APPLICATION SECTION -->
+  <div id="appSection" style="display: none;">
+
+    <button type="button" id="logoutButton" data-i18n="logoutButton">
+      Log out
+    </button>
+
+    <h1 data-i18n="uploadTitle">
+      Upload a file to S3
+    </h1>
+
+    <label>
+      <span data-i18n="bucketLabel">Bucket:</span>
+      <code id="bucket-name"></code>
+    </label>
+
+
+    <!-- UPLOAD FORM -->
+    <form id="uploadForm">
+
+      <input
+        type="file"
+        id="fileInput"
+        required
+      >
+
+      <input
+        type="text"
+        id="noteInput"
+        data-i18n-placeholder="notePlaceholder"
+        placeholder="Note about this file"
+      >
+
+      <button type="submit" data-i18n="uploadButton">
+        Upload
+      </button>
+
+    </form>
+
+
+    <!-- FILE LIST -->
+    <div id="list"></div>
+
+  </div>
+
+
+  <script>
+
+    /*
+     * ==========================================
+     * LANGUAGE / TRANSLATION
+     * ==========================================
+     */
+
+    const translations = {
+
+      en: {
+
+        loginTitle: "Log in",
+        tokenPlaceholder: "Token",
+        loginButton: "Log in",
+        logoutButton: "Log out",
+
+        uploadTitle: "Upload a file to S3",
+        bucketLabel: "Bucket:",
+        notePlaceholder: "Note about this file",
+        uploadButton: "Upload",
+
+        keyHeader: "Key",
+        sizeHeader: "Size",
+        modifiedHeader: "Last modified",
+        noteHeader: "Note",
+
+        downloadButton: "Download",
+        editButton: "Edit note",
+        deleteButton: "Delete",
+        actionsHeader: "Actions",
+
+        editPrompt: "Enter the new note:",
+        deleteConfirm: "Delete this file and its note? This action cannot be undone.",
+
+        editSuccess: "Note updated. Vietnamese translation is being generated.",
+        deleteSuccess: "File and note deleted successfully.",
+
+        languageButton: "Tiếng Việt"
+
+      },
+
+
+      vi: {
+
+        loginTitle: "Đăng nhập",
+        tokenPlaceholder: "Mã token",
+        loginButton: "Đăng nhập",
+        logoutButton: "Đăng xuất",
+
+        uploadTitle: "Tải tệp lên S3",
+        bucketLabel: "Bucket:",
+        notePlaceholder: "Ghi chú về tệp này",
+        uploadButton: "Tải lên",
+
+        keyHeader: "Tên tệp",
+        sizeHeader: "Kích thước",
+        modifiedHeader: "Cập nhật lần cuối",
+        noteHeader: "Ghi chú",
+
+        downloadButton: "Tải xuống",
+        editButton: "Sửa ghi chú",
+        deleteButton: "Xóa",
+        actionsHeader: "Thao tác",
+
+        editPrompt: "Nhập ghi chú mới:",
+        deleteConfirm: "Xóa tệp này và ghi chú của nó? Thao tác này không thể hoàn tác.",
+
+        editSuccess: "Đã cập nhật ghi chú. Bản dịch tiếng Việt đang được tạo.",
+        deleteSuccess: "Đã xóa tệp và ghi chú.",
+
+        languageButton: "English"
+
+      }
+
+    };
+
+
+    let currentLanguage =
+      localStorage.getItem("language") || "en";
+
+
+    function setLanguage(language) {
+
+      currentLanguage = language;
+
+      document
+        .querySelectorAll("[data-i18n]")
+        .forEach(element => {
+
+          const key = element.dataset.i18n;
+
+          if (translations[language][key]) {
+            element.textContent =
+              translations[language][key];
+          }
+
+        });
+
+
+      document
+        .querySelectorAll("[data-i18n-placeholder]")
+        .forEach(element => {
+
+          const key =
+            element.dataset.i18nPlaceholder;
+
+          if (translations[language][key]) {
+            element.placeholder =
+              translations[language][key];
+          }
+
+        });
+
+
+      document.getElementById("languageButton")
+        .textContent =
+        translations[language].languageButton;
+
+
+      localStorage.setItem("language", language);
+
+      document.documentElement.lang = language;
+
+
+      if (
+        document.getElementById("list").innerHTML !== ""
+      ) {
+        listObjects();
+      }
+
+    }
+
+
+    function toggleLanguage() {
+
+      if (currentLanguage === "en") {
+        setLanguage("vi");
+      } else {
+        setLanguage("en");
+      }
+
+    }
+
+
+    document
+      .getElementById("languageButton")
+      .addEventListener("click", toggleLanguage);
+
+
+    setLanguage(currentLanguage);
+
+
+
+    /*
+     * ==========================================
+     * AWS LAMBDA URLS
+     * ==========================================
+     */
+
+    const LOGIN_URL =
+      "https://fozkybckbcjipr6zwihf65kmi40gjhrz.lambda-url.us-east-2.on.aws/";
+
+    const BUCKET_NAME_URL =
+      "https://udry2wqxpcza45gb4lxvjhnufy0jzsvg.lambda-url.us-east-2.on.aws/";
+
+    const LIST_URL =
+      "https://stbcrwmx6tpcfq4xs3jthey5um0snhfv.lambda-url.us-east-2.on.aws/";
+
+    const UPLOAD_URL =
+      "https://mf2f4ms77kc3qtvawyqaepra2u0rbebu.lambda-url.us-east-2.on.aws/";
+
+    const DOWNLOAD_URL =
+      "https://ao2vhy2fswx3xkbq4hvvmnx5ye0jixxn.lambda-url.us-east-2.on.aws/";
+
+    const DELETE_URL =
+      "https://k2rlqj37dd4ifpqgmeaummev4a0wunol.lambda-url.us-east-2.on.aws/";
+
+    const EDIT_URL =
+      "https://wgrzxfzv5q4hjak6fqs2v43biy0envsn.lambda-url.us-east-2.on.aws/";
+
+
+
+    /*
+     * ==========================================
+     * AUTHENTICATION
+     * ==========================================
+     */
+
+    // Keep the login token for this browser tab/session.
+    // sessionStorage survives refreshes but is cleared when the tab session ends.
+    let token = sessionStorage.getItem("cloud26_token");
+
+    function showApplication() {
+      document.getElementById("loginSection").style.display = "none";
+      document.getElementById("appSection").style.display = "block";
+      listObjects();
+      showBucketName();
+    }
+
+    function logout() {
+      token = null;
+      sessionStorage.removeItem("cloud26_token");
+      document.getElementById("tokenInput").value = "";
+      document.getElementById("loginSection").style.display = "block";
+      document.getElementById("appSection").style.display = "none";
+      document.getElementById("list").replaceChildren();
+      document.getElementById("bucket-name").textContent = "";
+    }
+
+
+    function authHeaders() {
+
+      return {
+        "Authorization": "Bearer " + token
+      };
+
+    }
+
+
+
+    /*
+     * ==========================================
+     * LOGIN
+     * ==========================================
+     */
+
+    document
+      .getElementById("loginForm")
+      .addEventListener("submit", async function(event) {
+
+        event.preventDefault();
+
+        const submittedToken =
+          document.getElementById("tokenInput").value;
+
+        try {
+
+          const response = await fetch(LOGIN_URL, {
+
+            method: "POST",
+            body: submittedToken
+
+          });
+
+          if (!response.ok) {
+
+            const text = await response.text();
+            throw new Error(text);
+
+          }
+
+          token = submittedToken;
+          sessionStorage.setItem("cloud26_token", token);
+          showApplication();
+
+        }
+
+        catch (error) {
+
+          alert("Login error: " + error.message);
+
+        }
+
+      });
+
+    document.getElementById("logoutButton")
+      .addEventListener("click", logout);
+
+    // Restore the session after a page refresh, but validate the token first.
+    async function restoreSession() {
+      if (!token) return;
+
+      try {
+        const response = await fetch(LOGIN_URL, {
+          method: "POST",
+          body: token
+        });
+
+        if (!response.ok) {
+          logout();
+          return;
+        }
+
+        showApplication();
+      } catch (error) {
+        // Preserve the token on temporary network failure.
+        console.error("Session restoration failed:", error);
+      }
+    }
+
+    restoreSession();
+
+
+    /*
+     * ==========================================
+     * DISPLAY BUCKET NAME
+     * ==========================================
+     */
+
+    async function showBucketName() {
+
+      try {
+
+        const response = await fetch(BUCKET_NAME_URL, {
+
+          headers: authHeaders()
+
+        });
+
+        if (!response.ok) {
+
+          const text = await response.text();
+
+          throw new Error(
+            "HTTP " + response.status + ": " + text
+          );
+
+        }
+
+        const text = await response.text();
+
+        document.getElementById("bucket-name")
+          .textContent = text;
+
+      }
+
+      catch (error) {
+
+        alert("Error: " + error.message);
+
+      }
+
+    }
+
+
+
+    /*
+     * ==========================================
+     * LIST OBJECTS
+     * ==========================================
+     *
+     * Displays files stored in S3.
+     * Also creates Download, Edit and Delete
+     * buttons for every file.
+     *
+     * Dynamic values are inserted using
+     * textContent instead of innerHTML.
+     */
+
+    async function listObjects() {
+
+      try {
+
+        const response = await fetch(LIST_URL, {
+
+          headers: authHeaders()
+
+        });
+
+        if (!response.ok) {
+
+          const text = await response.text();
+
+          throw new Error(
+            "HTTP " + response.status + ": " + text
+          );
+
+        }
+
+        const objects = await response.json();
+
+        const t = translations[currentLanguage];
+
+        const table = document.createElement("table");
+
+        const headerRow = document.createElement("tr");
+
+        [
+          t.keyHeader,
+          t.sizeHeader,
+          t.modifiedHeader,
+          t.noteHeader,
+          t.actionsHeader
+        ].forEach(label => {
+
+          const th = document.createElement("th");
+
+          th.textContent = label;
+
+          headerRow.appendChild(th);
+
+        });
+
+        table.appendChild(headerRow);
+
+
+        for (const object of objects) {
+
+          const row = document.createElement("tr");
+
+
+          // FILE KEY
+          const keyCell = document.createElement("td");
+
+          keyCell.textContent = object.key ?? "";
+
+          row.appendChild(keyCell);
+
+
+          // FILE SIZE
+          const sizeCell = document.createElement("td");
+
+          sizeCell.textContent = String(object.size ?? "");
+
+          row.appendChild(sizeCell);
+
+
+          // LAST MODIFIED
+          const modifiedCell = document.createElement("td");
+
+          modifiedCell.textContent = object.lastModified ?? "";
+
+          row.appendChild(modifiedCell);
+
+
+          // NOTE
+          const noteCell = document.createElement("td");
+
+          // Show the translated note in Vietnamese mode.
+          // Fall back to the original note while translation is pending
+          // or if no Vietnamese translation is available.
+          noteCell.textContent = currentLanguage === "vi"
+            ? (object.noteVi || object.note || "")
+            : (object.note || "");
+
+          row.appendChild(noteCell);
+
+
+          // ACTIONS
+          const actionsCell = document.createElement("td");
+
+
+          // DOWNLOAD BUTTON
+          const downloadButton =
+            document.createElement("button");
+
+          downloadButton.type = "button";
+
+          downloadButton.textContent = t.downloadButton;
+
+          downloadButton.addEventListener("click", () => {
+
+            downloadFile(object.key);
+
+          });
+
+          actionsCell.appendChild(downloadButton);
+
+
+          // EDIT BUTTON
+          const editButton =
+            document.createElement("button");
+
+          editButton.type = "button";
+
+          editButton.textContent = t.editButton;
+
+          editButton.addEventListener("click", () => {
+
+            editNote(object.key, object.note ?? "");
+
+          });
+
+          actionsCell.appendChild(editButton);
+
+
+          // DELETE BUTTON
+          const deleteButton =
+            document.createElement("button");
+
+          deleteButton.type = "button";
+
+          deleteButton.textContent = t.deleteButton;
+
+          deleteButton.addEventListener("click", () => {
+
+            deleteFile(object.key);
+
+          });
+
+          actionsCell.appendChild(deleteButton);
+
+
+          row.appendChild(actionsCell);
+
+          table.appendChild(row);
+
+        }
+
+
+        document.getElementById("list")
+          .replaceChildren(table);
+
+      }
+
+      catch (error) {
+
+        alert("Error: " + error.message);
+
+      }
+
+    }
+
+
+
+    /*
+     * ==========================================
+     * EDIT NOTE
+     * ==========================================
+     *
+     * Calls Cloud26DBEdit.
+     *
+     * Method: POST
+     * Query: ?key=<encoded S3 key>
+     * Body: new note as UTF-8 text
+     */
+
+    async function editNote(key, currentNote) {
+
+      const t = translations[currentLanguage];
+
+      const newNote = window.prompt(
+        t.editPrompt,
+        currentNote
+      );
+
+
+      // Cancel means no change.
+      // Empty string is allowed.
+
+      if (newNote === null) {
+        return;
+      }
+
+
+      try {
+
+        const response = await fetch(
+          EDIT_URL + "?key=" + encodeURIComponent(key),
+          {
+
+            method: "POST",
+
+            headers: Object.assign(
+              {
+                "Content-Type": "text/plain; charset=utf-8"
+              },
+              authHeaders()
+            ),
+
+            body: newNote
+
+          }
+        );
+
+
+        const responseText = await response.text();
+
+        if (!response.ok) {
+
+          throw new Error(
+            "HTTP " + response.status + ": " + responseText
+          );
+
+        }
+
+
+        alert(t.editSuccess);
+
+        await listObjects();
+
+      }
+
+      catch (error) {
+
+        alert("Edit error: " + error.message);
+
+      }
+
+    }
+
+
+
+    /*
+     * ==========================================
+     * DELETE FILE + NOTE
+     * ==========================================
+     *
+     * Calls Cloud26DBDelete.
+     *
+     * Method: POST
+     * Query: ?key=<encoded S3 key>
+     *
+     * The Lambda starts the deletion Step
+     * Functions workflow.
+     *
+     * The workflow:
+     * 1. Backs up the S3 object.
+     * 2. Deletes the original object.
+     * 3. Deletes the DynamoDB note.
+     * 4. Restores the original object if
+     *    DynamoDB deletion fails.
+     */
+
+    async function deleteFile(key) {
+
+      const t = translations[currentLanguage];
+
+
+      const confirmed = window.confirm(
+        t.deleteConfirm + "\n\n" + key
+      );
+
+      if (!confirmed) {
+        return;
+      }
+
+
+      try {
+
+        const response = await fetch(
+          DELETE_URL + "?key=" + encodeURIComponent(key),
+          {
+
+            method: "POST",
+
+            headers: authHeaders()
+
+          }
+        );
+
+
+        const responseText = await response.text();
+
+        if (!response.ok) {
+
+          throw new Error(
+            "HTTP " + response.status + ": " + responseText
+          );
+
+        }
+
+
+        alert(t.deleteSuccess);
+
+        await listObjects();
+
+      }
+
+      catch (error) {
+
+        alert("Delete error: " + error.message);
+
+      }
+
+    }
+
+
+
+    /*
+     * ==========================================
+     * DOWNLOAD FILE
+     * ==========================================
+     */
+
+    async function downloadFile(key) {
+
+      try {
+
+        const url =
+          DOWNLOAD_URL +
+          "?key=" +
+          encodeURIComponent(key);
+
+
+        const response = await fetch(url, {
+
+          method: "GET",
+
+          headers: authHeaders()
+
+        });
+
+
+        if (!response.ok) {
+
+          const errorText = await response.text();
+
+          throw new Error(
+            "HTTP " + response.status + ": " + errorText
+          );
+
+        }
+
+
+        const blob = await response.blob();
+
+        const blobUrl = URL.createObjectURL(blob);
+
+
+        const link = document.createElement("a");
+
+        link.href = blobUrl;
+        link.download = key;
+
+
+        document.body.appendChild(link);
+
+        link.click();
+
+        link.remove();
+
+
+        URL.revokeObjectURL(blobUrl);
+
+      }
+
+      catch (error) {
+
+        console.error("Download failed:", error);
+
+        alert("Download error: " + error.message);
+
+      }
+
+    }
+
+
+
+    /*
+     * ==========================================
+     * UPLOAD FILE
+     * ==========================================
+     */
+
+    document
+      .getElementById("uploadForm")
+      .addEventListener("submit", async function(event) {
+
+        event.preventDefault();
+
+
+        const file =
+          document.getElementById("fileInput")
+            .files[0];
+
+
+        if (!file) {
+          return;
+        }
+
+
+        const note =
+          document.getElementById("noteInput")
+            .value;
+
+
+        try {
+
+          const response = await fetch(UPLOAD_URL, {
+
+            method: "POST",
+
+            headers: Object.assign(
+
+              {
+                "X-Filename": file.name,
+                "X-Note": encodeURIComponent(note)
+              },
+
+              authHeaders()
+
+            ),
+
+            body: file
+
+          });
+
+
+          if (!response.ok) {
+
+            const text = await response.text();
+
+            throw new Error(
+              "HTTP " + response.status + ": " + text
+            );
+
+          }
+
+
+          // Refresh file list after upload.
+          await listObjects();
+
+          // Reset upload form.
+          document.getElementById("uploadForm").reset();
+
+        }
+
+        catch (error) {
+
+          alert("Upload error: " + error.message);
+
+        }
+
+      });
+
+  </script>
+
+</body>
+</html>
