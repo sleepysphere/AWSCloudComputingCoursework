@@ -1,0 +1,86 @@
+{
+  "Comment": "Back up an S3 object, delete it, delete its FileNotes row, and restore the object if the DynamoDB deletion fails.",
+  "StartAt": "BackupObject",
+  "States": {
+    "BackupObject": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:copyObject",
+      "Parameters": {
+        "Bucket.$": "$.bucketName",
+        "Key.$": "$.backupKey",
+        "CopySource.$": "$.copySource"
+      },
+      "ResultPath": "$.backupResult",
+      "Retry": [{"ErrorEquals": ["S3.S3Exception", "States.TaskFailed"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 2}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.backupError", "Next": "BackupFailed"}],
+      "Next": "DeleteOriginalObject"
+    },
+    "DeleteOriginalObject": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:deleteObject",
+      "Parameters": {"Bucket.$": "$.bucketName", "Key.$": "$.fileKey"},
+      "ResultPath": "$.deleteObjectResult",
+      "Retry": [{"ErrorEquals": ["S3.S3Exception", "States.TaskFailed"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 2}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.deleteObjectError", "Next": "CleanupBackupAfterObjectDeleteFailure"}],
+      "Next": "DeleteNote"
+    },
+    "DeleteNote": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:dynamodb:deleteItem",
+      "Parameters": {
+        "TableName": "FileNotes",
+        "Key": {"fileKey": {"S.$": "$.fileKey"}}
+      },
+      "ResultPath": "$.deleteNoteResult",
+      "Retry": [{"ErrorEquals": ["DynamoDB.ProvisionedThroughputExceededException", "DynamoDB.ThrottlingException", "States.TaskFailed"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 3}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.deleteNoteError", "Next": "RestoreOriginalObject"}],
+      "Next": "CleanupBackupAfterSuccess"
+    },
+    "RestoreOriginalObject": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:copyObject",
+      "Parameters": {
+        "Bucket.$": "$.bucketName",
+        "Key.$": "$.fileKey",
+        "CopySource.$": "$.restoreCopySource"
+      },
+      "ResultPath": "$.restoreResult",
+      "Retry": [{"ErrorEquals": ["S3.S3Exception", "States.TaskFailed"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 3}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.restoreError", "Next": "RestoreFailedBackupRetained"}],
+      "Next": "CleanupBackupAfterRestore"
+    },
+    "CleanupBackupAfterSuccess": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:deleteObject",
+      "Parameters": {"Bucket.$": "$.bucketName", "Key.$": "$.backupKey"},
+      "ResultPath": "$.cleanupResult",
+      "Retry": [{"ErrorEquals": ["S3.S3Exception", "States.TaskFailed"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 2}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.cleanupWarning", "Next": "DeletedWithBackupRetained"}],
+      "Next": "DeleteSucceeded"
+    },
+    "CleanupBackupAfterRestore": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:deleteObject",
+      "Parameters": {"Bucket.$": "$.bucketName", "Key.$": "$.backupKey"},
+      "ResultPath": "$.cleanupResult",
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.cleanupWarning", "Next": "RestoredWithBackupRetained"}],
+      "Next": "DeleteRolledBack"
+    },
+    "CleanupBackupAfterObjectDeleteFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:deleteObject",
+      "Parameters": {"Bucket.$": "$.bucketName", "Key.$": "$.backupKey"},
+      "ResultPath": "$.cleanupResult",
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.cleanupWarning", "Next": "ObjectDeleteFailedBackupRetained"}],
+      "Next": "ObjectDeleteFailed"
+    },
+    "DeleteSucceeded": {"Type": "Succeed", "Comment": "Both the S3 object and DynamoDB note were deleted; backup copy cleaned up."},
+    "DeletedWithBackupRetained": {"Type": "Succeed", "Comment": "Deletion succeeded, but backup cleanup failed. Manually inspect the backup key."},
+    "DeleteRolledBack": {"Type": "Fail", "Error": "NoteDeletionFailedObjectRestored", "Cause": "DynamoDB note deletion failed; the original S3 object was restored."},
+    "RestoredWithBackupRetained": {"Type": "Fail", "Error": "NoteDeletionFailedObjectRestored", "Cause": "DynamoDB note deletion failed; the original S3 object was restored, but backup cleanup failed."},
+    "RestoreFailedBackupRetained": {"Type": "Fail", "Error": "CompensationFailed", "Cause": "DynamoDB note deletion failed and restoring the S3 object also failed. The backup copy was retained for manual recovery."},
+    "ObjectDeleteFailed": {"Type": "Fail", "Error": "S3DeleteFailed", "Cause": "The original S3 object could not be deleted. The backup copy was cleaned up."},
+    "ObjectDeleteFailedBackupRetained": {"Type": "Fail", "Error": "S3DeleteFailedBackupRetained", "Cause": "The original S3 object could not be deleted and the backup cleanup failed; inspect the backup key."},
+    "BackupFailed": {"Type": "Fail", "Error": "BackupFailed", "Cause": "The S3 backup copy failed. The original object was not deleted."}
+  }
+}

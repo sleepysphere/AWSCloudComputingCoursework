@@ -1,0 +1,28 @@
+@"
+# AWS credentials and secrets
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.ppk
+credentials
+secrets.json
+
+# Java build artifacts
+target/
+build/
+*.class
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+"@ | Out-File -Encoding utf8 .gitignore
